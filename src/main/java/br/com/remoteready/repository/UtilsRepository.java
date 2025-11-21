@@ -6,9 +6,7 @@ import br.com.remoteready.dto.RelatorioElegibilidadeDTO;
 import br.com.remoteready.dto.UsuarioAptoDTO;
 import br.com.remoteready.dto.UsuarioNaoAptoDTO;
 import jakarta.annotation.PostConstruct;
-import org.hibernate.dialect.OracleTypes;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.SqlOutParameter;
 import org.springframework.jdbc.core.SqlParameter;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.simple.SimpleJdbcCall;
@@ -42,41 +40,32 @@ public class UtilsRepository {
             throw new IllegalStateException("DataSource não configurado no JdbcTemplate");
         }
 
-        // Procedure: PKG_REMOTEREADY.PRC_HISTORICO_USUARIO
         this.spHistoricoUsuario = new SimpleJdbcCall(dataSource)
-                .withCatalogName("PKG_REMOTEREADY")           // nome do pacote
-                .withProcedureName("PRC_HISTORICO_USUARIO")   // nome da procedure
-                .withoutProcedureColumnMetaDataAccess()
+                .withProcedureName("PRC_HISTORICO_USUARIO")
                 .declareParameters(
-                        new SqlParameter("P_ID_USUARIO", Types.NUMERIC),
-                        new SqlParameter("P_TIPO_HISTORICO", Types.VARCHAR),
-                        new SqlOutParameter("P_USUARIO", OracleTypes.CURSOR, (rs, rowNum) -> mapUsuarioBasico(rs)),
-                        new SqlOutParameter("P_CHATS", OracleTypes.CURSOR, (rs, rowNum) -> mapChat(rs))
-                );
+                        new SqlParameter("P_ID_USUARIO", Types.BIGINT)
+                )
+                .returningResultSet("usuario", (rs, rowNum) -> mapUsuarioBasico(rs))
+                .returningResultSet("chats", (rs, rowNum) -> mapChat(rs));
 
-        // Procedure: PKG_REMOTEREADY.PRC_RELATORIO_ENGAJAMENTO
         this.spRelatorioEngajamento = new SimpleJdbcCall(dataSource)
-                .withCatalogName("PKG_REMOTEREADY")
                 .withProcedureName("PRC_RELATORIO_ENGAJAMENTO")
-                .withoutProcedureColumnMetaDataAccess()
                 .declareParameters(
-                        new SqlParameter("P_DIAS", Types.NUMERIC),
-                        new SqlOutParameter("P_APTOS", OracleTypes.CURSOR, (rs, rowNum) -> mapUsuarioApto(rs)),
-                        new SqlOutParameter("P_NAO_APTOS", OracleTypes.CURSOR, (rs, rowNum) -> mapUsuarioNaoApto(rs))
-                );
+                        new SqlParameter("P_DIAS", Types.INTEGER)
+                )
+                .returningResultSet("aptos", (rs, rowNum) -> mapUsuarioApto(rs))
+                .returningResultSet("naoAptos", (rs, rowNum) -> mapUsuarioNaoApto(rs));
     }
-
-    // ---------- HISTÓRICO DE CHAT (procedure PRC_HISTORICO_USUARIO) ----------
 
     public Optional<ChatHistoryResult> obterHistoricoUsuario(Long idUsuario) {
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("P_ID_USUARIO", idUsuario)
-                .addValue("P_TIPO_HISTORICO", "CHAT");
+                .addValue("P_ID_USUARIO", idUsuario);
 
         Map<String, Object> out = spHistoricoUsuario.execute(params);
 
         @SuppressWarnings("unchecked")
-        List<ChatHistoryResult> usuarios = (List<ChatHistoryResult>) out.get("P_USUARIO");
+        List<ChatHistoryResult> usuarios = (List<ChatHistoryResult>) out.get("usuario");
+
         if (usuarios == null || usuarios.isEmpty()) {
             return Optional.empty();
         }
@@ -84,7 +73,7 @@ public class UtilsRepository {
         ChatHistoryResult result = usuarios.get(0);
 
         @SuppressWarnings("unchecked")
-        List<ChatMensagemDTO> chats = (List<ChatMensagemDTO>) out.get("P_CHATS");
+        List<ChatMensagemDTO> chats = (List<ChatMensagemDTO>) out.get("chats");
         result.setMensagens(chats);
 
         return Optional.of(result);
@@ -102,8 +91,10 @@ public class UtilsRepository {
         ChatMensagemDTO dto = new ChatMensagemDTO();
         dto.setIdChat(rs.getLong("ID_CHAT"));
 
-        LocalDateTime data = rs.getTimestamp("DT_CRIACAO").toLocalDateTime();
-        dto.setData(data);
+        java.sql.Timestamp ts = rs.getTimestamp("DT_CRIACAO");
+        if (ts != null) {
+            dto.setData(ts.toLocalDateTime());
+        }
 
         dto.setPergunta(rs.getString("PROMPT_SHORT"));
         dto.setResposta(rs.getString("RESPONSE_SHORT"));
@@ -111,7 +102,6 @@ public class UtilsRepository {
         return dto;
     }
 
-    // ---------- RELATÓRIO DE ELEGIBILIDADE (procedure PRC_RELATORIO_ENGAJAMENTO) ----------
 
     public RelatorioElegibilidadeDTO gerarRelatorioElegibilidade(int dias) {
         MapSqlParameterSource params = new MapSqlParameterSource()
@@ -120,10 +110,10 @@ public class UtilsRepository {
         Map<String, Object> out = spRelatorioEngajamento.execute(params);
 
         @SuppressWarnings("unchecked")
-        List<UsuarioAptoDTO> aptos = (List<UsuarioAptoDTO>) out.get("P_APTOS");
+        List<UsuarioAptoDTO> aptos = (List<UsuarioAptoDTO>) out.get("aptos");
 
         @SuppressWarnings("unchecked")
-        List<UsuarioNaoAptoDTO> naoAptos = (List<UsuarioNaoAptoDTO>) out.get("P_NAO_APTOS");
+        List<UsuarioNaoAptoDTO> naoAptos = (List<UsuarioNaoAptoDTO>) out.get("naoAptos");
 
         RelatorioElegibilidadeDTO dto = new RelatorioElegibilidadeDTO();
         LocalDate hoje = LocalDate.now();
